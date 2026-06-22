@@ -12,6 +12,7 @@ def validate_output(output: TaxRecognitionOutput) -> TaxRecognitionOutput:
     _validate_tax_type(output.TaxType)
     _validate_file_type(output.TaxFileType)
     _validate_frequency(output.TaxDepositFrequency)
+    _reject_inferred_in_disallowed_fields(output)
     _validate_fields(output)
     return output
 
@@ -22,7 +23,7 @@ def _validate_tax_type(value: str) -> None:
 
     base_value = _base_value(value)
     if base_value not in TAX_TYPE_VALUES:
-        raise ValueError("TaxType must be SUI or SWH only. No other tax types allowed.")
+        raise ValueError("TaxType must be one of the allowed values: SUI, SWH, or SIT.")
 
 
 def _validate_file_type(value: str) -> None:
@@ -46,15 +47,18 @@ def _validate_frequency(value: str) -> None:
 
 
 def _validate_fields(output: TaxRecognitionOutput) -> None:
+    # For Tax Rate Letter: Fields are optional (some rate letters contain only a single TaxRate)
     if _is_tax_rate_letter(output.TaxFileType):
-        if not output.Fields:
-            raise ValueError("Tax Rate Letter documents must contain at least one field.")
-    elif output.Fields:
-        raise ValueError("Other Tax Document must have empty Fields.")
-
-    for field in output.Fields:
-        _require_value("Fields[].Name", field.Name)
-        _require_value("Fields[].Value", field.Value)
+        # If present, validate field structure and content
+        for field in output.Fields:
+            _require_value("Fields[].Name", field.Name)
+            _require_value("Fields[].Value", field.Value)
+            if _has_inferred_suffix(field.Name) or _has_inferred_suffix(field.Value):
+                raise ValueError("Fields[].Name and Fields[].Value must not be inferred.")
+    else:
+        # For non-rate-letter documents (Tax Proof, Other Tax Document), always clear Fields silently
+        if output.Fields:
+            output.Fields = []
 
 
 def _is_tax_rate_letter(value: str) -> bool:
@@ -74,3 +78,17 @@ def _has_inferred_suffix(value: str) -> bool:
 def _require_value(field_name: str, value: str) -> None:
     if not value or not value.strip():
         raise ValueError(f"{field_name} is required for tax documents.")
+
+
+def _reject_inferred_in_disallowed_fields(output: TaxRecognitionOutput) -> None:
+    """Reject inferred values for TaxRate, TaxID, and Fields[].Name/Value.
+
+    State, TaxType, TaxFileType, and TaxDepositFrequency may be inferred.
+    """
+    if output.TaxRate and _has_inferred_suffix(output.TaxRate):
+        raise ValueError("TaxRate must not be an inferred value.")
+
+    if output.TaxID and _has_inferred_suffix(output.TaxID):
+        raise ValueError("TaxID must not be an inferred value.")
+
+    # Fields are further checked in _validate_fields when present for rate letters

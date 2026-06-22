@@ -6,10 +6,12 @@ from enum import Enum
 class TaxType(str, Enum):
     SUI = "SUI"
     SWH = "SWH"
+    SIT = "SIT"
 
 
 class TaxFileType(str, Enum):
     TAX_RATE_LETTER = "Tax Rate Letter"
+    TAX_PROOF = "Tax Proof"
     OTHER_TAX_DOCUMENT = "Other Tax Document"
 
 

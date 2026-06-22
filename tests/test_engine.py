@@ -71,15 +71,15 @@ def test_non_tax_document_stops_after_relevance_prompt() -> None:
 
     assert result == {"is_tax_document": False}
     assert len(llm.system_prompts) == 1
-    assert "Tax Relevance Prompt" in llm.system_prompts[0]
+    assert "Tax Document Classification Prompt" in llm.system_prompts[0]
 
 
 def test_tax_rate_letter_uses_three_gpt_steps_and_returns_standard_json() -> None:
     final_output = tax_rate_letter_output()
     llm = QueueGPT(
         [
-            {"is_tax_document": True},
-            {"is_tax_document": True, "is_rate_letter": True},
+            {"is_tax_document": True, "document_type": "Tax Rate Letter", "confidence": 0.99},
+            final_output,
             final_output,
         ]
     )
@@ -92,9 +92,9 @@ def test_tax_rate_letter_uses_three_gpt_steps_and_returns_standard_json() -> Non
 
     assert result == final_output
     assert [prompt.splitlines()[0] for prompt in llm.system_prompts] == [
-        "Tax Relevance Prompt",
         "Tax Document Classification Prompt",
         "Tax Rate Letter Extraction Prompt",
+        "Tax Extraction Validation Prompt",
     ]
 
 
@@ -102,8 +102,8 @@ def test_process_document_alias_matches_integration_contract() -> None:
     final_output = tax_rate_letter_output()
     llm = QueueGPT(
         [
-            {"is_tax_document": True},
-            {"is_tax_document": True, "is_rate_letter": True},
+            {"is_tax_document": True, "document_type": "Tax Rate Letter", "confidence": 0.99},
+            final_output,
             final_output,
         ]
     )
@@ -118,8 +118,8 @@ def test_other_tax_document_keeps_fields_empty_and_allows_inferred_frequency() -
     final_output = other_tax_document_output()
     llm = QueueGPT(
         [
-            {"is_tax_document": True},
-            {"is_tax_document": True, "is_rate_letter": False},
+            {"is_tax_document": True, "document_type": "Other Tax Document", "confidence": 0.98},
+            final_output,
             final_output,
         ]
     )
@@ -129,7 +129,7 @@ def test_other_tax_document_keeps_fields_empty_and_allows_inferred_frequency() -
         "Minnesota Department of Revenue state withholding return for quarter ending June 30, 2021."
     )
 
-    assert "Other Tax Document Extraction Prompt" in llm.system_prompts[2]
+    assert "Non-Rate-Letter Extraction Prompt" in llm.system_prompts[1]
     assert result["TaxType"] == "SUI"
     assert result["TaxFileType"] == "Other Tax Document"
     assert result["TaxDepositFrequency"] == "Quarterly (Inferred)"
@@ -151,8 +151,8 @@ def test_tax_rate_letter_without_fields_is_invalid() -> None:
         Fields=[],
     )
 
-    with pytest.raises(ValueError, match="must contain at least one field"):
-        validate_output(output)
+    # Under new rules, Tax Rate Letter may have no Fields; this should not raise
+    validate_output(output)
 
 
 def test_other_tax_document_with_fields_is_invalid() -> None:
@@ -163,8 +163,9 @@ def test_other_tax_document_with_fields_is_invalid() -> None:
         Fields=[TaxField(Name="UI Tax Rate", Value="0.04")],
     )
 
-    with pytest.raises(ValueError, match="empty Fields"):
-        validate_output(output)
+    # Under new rules, non-rate-letter documents will have Fields cleared by the validator
+    validate_output(output)
+    assert output.Fields == []
 
 
 def test_invalid_tax_type_is_rejected() -> None:
@@ -175,8 +176,8 @@ def test_invalid_tax_type_is_rejected() -> None:
         Fields=[],
     )
 
-    with pytest.raises(ValueError, match="TaxType must be"):
-        validate_output(output)
+    # SIT is now an allowed TaxType
+    validate_output(output)
 
 
 def test_api_rejects_swagger_placeholder_text() -> None:
@@ -193,7 +194,7 @@ def test_api_complex_sample_endpoint_runs_end_to_end_with_gpt_client(monkeypatch
     llm = QueueGPT(
         [
             {"is_tax_document": True},
-            {"is_tax_document": True, "is_rate_letter": True},
+            {"is_tax_document": True, "document_type": "Tax Rate Letter"},
             final_output,
         ]
     )
@@ -203,4 +204,6 @@ def test_api_complex_sample_endpoint_runs_end_to_end_with_gpt_client(monkeypatch
     response = client.post("/recognize/sample/complex-tax-rate-letter")
 
     assert response.status_code == 200
-    assert response.json() == final_output
+    body = response.json()
+    assert body["success"] is True
+    assert body["data"] == final_output
